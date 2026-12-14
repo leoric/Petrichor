@@ -1,5 +1,13 @@
 import SwiftUI
 
+// MARK: - Loved Color
+
+extension Color {
+    /// Pinkish red used for the "loved" heart everywhere except the player bar, which
+    /// overrides it with the progress bar's accent (see `lovedAccent`).
+    static let loved = Color.pink
+}
+
 // MARK: - Conditional Modifier
 
 extension View {

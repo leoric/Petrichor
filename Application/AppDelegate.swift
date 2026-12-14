@@ -435,6 +435,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             "colorMode": "Auto",
             "showFoldersTab": false,
             "showTrackTechnicalInfo": true,
+            "playerRatingDisplay": "Loved",
             "useArtworkColors": true,
             "tintPlaybackControls": true,
             "tintNowPlayingBackground": true,

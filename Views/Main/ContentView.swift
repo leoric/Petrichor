@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 enum RightSidebarContent: Equatable {
     case none
     case queue
-    case trackDetail(Track)
+    case trackInfo([Track])
     case lyrics
 }
 
@@ -19,7 +19,7 @@ private enum MainWindowPanelState: String {
             self = .queue
         case .lyrics:
             self = .lyrics
-        case .none, .trackDetail:
+        case .none, .trackInfo:
             self = .none
         }
     }
@@ -42,7 +42,7 @@ struct ContentView: View {
     @EnvironmentObject var playbackManager: PlaybackManager
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
-        
+
     @AppStorage("showFoldersTab")
     private var showFoldersTab = false
     @AppStorage("useArtworkColors")
@@ -57,6 +57,7 @@ struct ContentView: View {
     @AppStorage(mainWindowPanelStateKey)
     private var mainWindowPanelState: MainWindowPanelState = .none
     @State private var rightSidebarContent: RightSidebarContent = .none
+    @State private var selectedTracks: [Track] = []
     @State private var isImmersiveActive = false
     // Toolbar state captured before immersive hides it, so closing restores it.
     @State private var immersiveToolbarWasVisible = true
@@ -77,7 +78,7 @@ struct ContentView: View {
     @State private var libraryFilteredItems: [LibraryFilterItem] = []
     @State private var libraryCachedTracks: [Track] = []
     @State private var librarySelectedSidebarItem: LibrarySidebarItem?
-    
+
     @ObservedObject private var notificationManager = NotificationManager.shared
     @ObservedObject private var radioManager = InternetRadioManager.shared
 
@@ -100,14 +101,14 @@ struct ContentView: View {
             if isCurrentlyEditingText() {
                 return .ignored
             }
-            
+
             if playbackManager.currentTrack != nil || playbackManager.currentStation != nil {
                 DispatchQueue.main.async {
                     playbackManager.togglePlayPause()
                 }
                 return .handled
             }
-            
+
             return .ignored
         }
         .frame(minWidth: 1100, minHeight: 600)
@@ -143,13 +144,16 @@ struct ContentView: View {
             selectedTab: $selectedTab,
             pendingLibraryFilter: $pendingLibraryFilter,
             selectedHomeSidebarItem: $selectedHomeSidebarItem,
-            showTrackDetail: showTrackDetail
+            showTrackInfo: showTrackInfo,
+            toggleTrackInfo: toggleTrackInfo,
+            selectionChanged: handleSelectionChanged
         )
         .onChange(of: playbackManager.currentTrack?.id) { oldId, _ in
-            if case .trackDetail(let currentDetailTrack) = rightSidebarContent,
-               currentDetailTrack.id == oldId,
+            if case .trackInfo(let shown) = rightSidebarContent,
+               shown.count == 1,
+               shown[0].id == oldId,
                let newTrack = playbackManager.currentTrack {
-                rightSidebarContent = .trackDetail(newTrack)
+                rightSidebarContent = .trackInfo([newTrack])
             }
         }
         .onChange(of: rightSidebarContent) { _, newValue in
@@ -410,8 +414,8 @@ struct ContentView: View {
                 set: { if !$0 { rightSidebarContent = .none } }
             ))
             .background(.ultraThinMaterial)
-        case .trackDetail(let track):
-            TrackDetailView(track: track) {
+        case .trackInfo(let tracks):
+            TrackDetailView(tracks: tracks) {
                 rightSidebarContent = .none
             }
         case .lyrics:
@@ -460,12 +464,12 @@ struct ContentView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = ["m3u", "m3u8"].compactMap { UTType(filenameExtension: $0) }
-         
+
         panel.begin { response in
             guard response == .OK else { return }
-             
+
             let urls = panel.urls
-             
+
             guard urls.count <= 25 else {
                 NotificationManager.shared.addMessage(
                     .warning,
@@ -476,14 +480,14 @@ struct ContentView: View {
                 }
                 return
             }
-             
+
             guard !urls.isEmpty else { return }
-             
+
             NotificationManager.shared.startActivity(String(localized: "Importing playlists..."))
-             
+
             Task {
                 let importResult = await playlistManager.importPlaylists(from: urls)
-                
+
                 await MainActor.run {
                     NotificationManager.shared.stopActivity()
                     showImportNotifications(result: importResult)
@@ -494,14 +498,14 @@ struct ContentView: View {
 
     private func showImportNotifications(result: BulkImportResult) {
         var notifications: [(type: NotificationType, message: String)] = []
-        
+
         // Add individual error messages for failed imports
         for importResult in result.results where importResult.error != nil {
             if let error = importResult.error {
                 notifications.append((.error, error.localizedDescription))
             }
         }
-        
+
         // Build aggregate notification messages
         if result.withWarnings > 0 {
             let message = String(
@@ -509,17 +513,17 @@ struct ContentView: View {
             )
             notifications.append((.warning, message))
         }
-        
+
         if result.successful > 0 {
             let message = String(localized: "Successfully imported \(result.successful) playlists (\(result.totalTracksImported) tracks)")
             notifications.append((.info, message))
         }
-        
+
         if result.totalFiles > 0 && result.successful == 0 && result.withWarnings == 0 {
             let message = String(localized: "Failed to import all \(result.totalFiles) playlists")
             notifications.append((.error, message))
         }
-        
+
         // Show all notifications
         for notification in notifications {
             NotificationManager.shared.addMessage(notification.type, notification.message)
@@ -528,23 +532,48 @@ struct ContentView: View {
 
     // MARK: - Helper Methods
 
-    private func showTrackDetail(for track: Track) {
-        rightSidebarContent = .trackDetail(track)
+    private var isTrackInfoOpen: Bool {
+        if case .trackInfo = rightSidebarContent { return true }
+        return false
+    }
+
+    /// Shows the Track Info panel for one track or, for several, the batch editor.
+    private func showTrackInfo(for tracks: [Track]) {
+        rightSidebarContent = .trackInfo(tracks)
+    }
+
+    /// Cmd+I: close the Track Info panel if it's open, otherwise open it for the selected
+    /// tracks or, with no selection, the playing track.
+    private func toggleTrackInfo() {
+        if isTrackInfoOpen {
+            rightSidebarContent = .none
+        } else if !selectedTracks.isEmpty {
+            showTrackInfo(for: selectedTracks)
+        } else if let current = playbackManager.currentTrack {
+            showTrackInfo(for: [current])
+        }
+    }
+
+    /// Keeps an open Track Info panel on the current selection, single or multiple.
+    private func handleSelectionChanged(_ tracks: [Track]) {
+        selectedTracks = tracks
+        guard isTrackInfoOpen, !tracks.isEmpty else { return }
+        showTrackInfo(for: tracks)
     }
 
     private func isCurrentlyEditingText() -> Bool {
         guard let firstResponder = NSApp.keyWindow?.firstResponder else {
             return false
         }
-        
+
         if firstResponder is NSText || firstResponder is NSTextView {
             return true
         }
-        
+
         if let textField = firstResponder as? NSTextField, textField.isEditable {
             return true
         }
-        
+
         return false
     }
 }
@@ -631,9 +660,17 @@ extension View {
         selectedTab: Binding<Sections>,
         pendingLibraryFilter: Binding<LibraryFilterRequest?>,
         selectedHomeSidebarItem: Binding<HomeSidebarItem?>,
-        showTrackDetail: @escaping (Track) -> Void
+        showTrackInfo: @escaping ([Track]) -> Void,
+        toggleTrackInfo: @escaping () -> Void,
+        selectionChanged: @escaping ([Track]) -> Void
     ) -> some View {
         self
+            .onReceive(NotificationCenter.default.publisher(for: .toggleTrackInfo)) { _ in
+                toggleTrackInfo()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .trackSelectionChanged)) { notification in
+                selectionChanged(notification.userInfo?["tracks"] as? [Track] ?? [])
+            }
             .onReceive(NotificationCenter.default.publisher(for: .focusSearchField)) { _ in
                 shouldFocusSearch.wrappedValue.toggle()
             }
@@ -651,8 +688,10 @@ extension View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ShowTrackInfo"))) { notification in
-                if let track = notification.userInfo?["track"] as? Track {
-                    showTrackDetail(track)
+                if let tracks = notification.userInfo?["tracks"] as? [Track], !tracks.isEmpty {
+                    showTrackInfo(tracks)
+                } else if let track = notification.userInfo?["track"] as? Track {
+                    showTrackInfo([track])
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("OpenSettings"))) { _ in

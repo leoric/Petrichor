@@ -1,10 +1,26 @@
 import SwiftUI
 
 struct TrackDetailView: View {
-    let track: Track
+    /// The tracks shown. More than one turns the panel into a batch editor.
+    let tracks: [Track]
     let onClose: () -> Void
     
+    init(track: Track, onClose: @escaping () -> Void) {
+        self.tracks = [track]
+        self.onClose = onClose
+    }
+    
+    init(tracks: [Track], onClose: @escaping () -> Void) {
+        self.tracks = tracks
+        self.onClose = onClose
+    }
+    
+    /// The track the artwork and gradient come from.
+    private var track: Track { tracks[0] }
+    
     @State private var fullTrack: FullTrack?
+    @State private var fullTracks: [FullTrack] = []
+    @State private var editorGeneration = UUID()
     @State private var isLoading = true
     @State private var gradientColors: [Color] = []
     @State private var gradientTask: Task<Void, Never>?
@@ -12,7 +28,13 @@ struct TrackDetailView: View {
     @AppStorage("useArtworkColors")
     private var useArtworkColors = true
 
+    /// Settings > Appearance > "Show in player next to track": which of loved / star rating
+    /// the player bar shows, and so which one the Details list offers.
+    @AppStorage("playerRatingDisplay")
+    private var playerRatingDisplay: PlayerRatingDisplay = .loved
+
     @EnvironmentObject var libraryManager: LibraryManager
+    @EnvironmentObject var playlistManager: PlaylistManager
     @Environment(\.colorScheme)
     var colorScheme
 
@@ -56,19 +78,43 @@ struct TrackDetailView: View {
                     ScrollView {
                         VStack(spacing: 24) {
                             // Album artwork
-                            artworkSection(for: fullTrack)
+                            artworkSection(for: artworkTrack(fallback: fullTrack))
 
-                            // Track info
-                            trackInfoSection(for: fullTrack)
-
-                            // Combined Track Information section
-                            let items = trackInformationItems(for: fullTrack)
-                            if !items.isEmpty {
-                                metadataSection(title: String(localized: "Details"), items: items)
+                            if fullTracks.count > 1 {
+                                selectionSummary
+                            } else if !canEditTags {
+                                // Editable tracks show these values in the tag fields below.
+                                trackInfoSection(for: fullTrack)
                             }
 
-                            // Collapsible File Details section
-                            FileDetailsSection(fullTrack: fullTrack)
+                            if canEditTags {
+                                TrackTagEditor(
+                                    tracks: tracks,
+                                    fullTracks: fullTracks,
+                                    onApplied: reloadAfterEdit
+                                )
+                                .id(editorGeneration)
+                            }
+
+                            if fullTracks.count <= 1 {
+                                // Combined Track Information section
+                                let items = trackInformationItems(for: fullTrack)
+                                if !items.isEmpty {
+                                    metadataSection(title: String(localized: "Details"), items: items)
+                                }
+
+                                let statistics = statisticsItems(for: fullTrack)
+                                if !statistics.isEmpty {
+                                    metadataSection(title: String(localized: "Statistics"), items: statistics)
+                                }
+
+                                // Collapsible File Details section
+                                FileDetailsSection(fullTrack: fullTrack)
+                            } else {
+                                // Loved and rating are the details that apply to a whole
+                                // selection; changing them changes every selected track.
+                                metadataSection(title: String(localized: "Details"), items: engagementItems)
+                            }
                         }
                         .padding(20)
                     }
@@ -93,10 +139,11 @@ struct TrackDetailView: View {
             }
             updateGradientColors()
         }
-        .onChange(of: track.id) { oldId, newId in
-            if oldId != newId {
+        .onChange(of: tracks.map(\.id)) { oldIds, newIds in
+            if oldIds != newIds {
                 isLoading = true
                 fullTrack = nil
+                fullTracks = []
                 loadFullTrack()
                 updateGradientColors()
             }
@@ -106,6 +153,19 @@ struct TrackDetailView: View {
         }
         .onChange(of: useArtworkColors) {
             updateGradientColors()
+        }
+        // The panel holds its own copy of the tracks, so it follows loved changes made
+        // here or anywhere else (player, table, menus) through this notification.
+        .onReceive(NotificationCenter.default.publisher(for: .trackFavoriteStatusChanged)) { notification in
+            guard let updated = notification.userInfo?["track"] as? Track,
+                  let trackId = updated.trackId else { return }
+            applyLoved(updated.isFavorite, toTrackId: trackId)
+        }
+        // Likewise for ratings.
+        .onReceive(NotificationCenter.default.publisher(for: .trackRatingChanged)) { notification in
+            guard let updated = notification.userInfo?["track"] as? Track,
+                  let trackId = updated.trackId else { return }
+            applyRating(updated.rating, toTrackId: trackId)
         }
         .onDisappear { gradientTask?.cancel() }
     }
@@ -124,19 +184,23 @@ struct TrackDetailView: View {
     // MARK: - Load Full Track
     
     private func loadFullTrack() {
+        let ids = tracks.compactMap(\.trackId)
+        let order = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+
         Task {
             do {
-                if var loaded = try await track.fullTrack(using: libraryManager.databaseManager.dbQueue) {
-                    libraryManager.databaseManager.populateAlbumArtworkForFullTrack(&loaded)
-                    
-                    await MainActor.run {
-                        self.fullTrack = loaded
-                        self.isLoading = false
-                    }
-                } else {
-                    await MainActor.run {
-                        self.isLoading = false
-                    }
+                var loaded = try await libraryManager.databaseManager.getFullTracks(trackIds: ids)
+                loaded.sort { (order[$0.trackId ?? -1] ?? 0) < (order[$1.trackId ?? -1] ?? 0) }
+                if !loaded.isEmpty {
+                    libraryManager.databaseManager.populateAlbumArtworkForFullTrack(&loaded[0])
+                }
+
+                await MainActor.run {
+                    self.fullTracks = loaded
+                    self.fullTrack = loaded.first
+                    // Rebuild the tag fields from what was just loaded.
+                    self.editorGeneration = UUID()
+                    self.isLoading = false
                 }
             } catch {
                 Logger.error("Failed to load full track: \(error)")
@@ -144,6 +208,82 @@ struct TrackDetailView: View {
                     self.isLoading = false
                 }
             }
+        }
+    }
+
+    /// After an edit or undo the tracks were re-imported: reload them and rebuild the fields.
+    private func reloadAfterEdit() {
+        loadFullTrack()
+    }
+
+    /// The editable Loved heart or Rating stars, whichever the player setting selects.
+    private var engagementItems: [(label: String, value: String)] {
+        switch playerRatingDisplay {
+        case .loved: return [(String(localized: "Loved"), DetailControl.loved)]
+        case .rating: return [(String(localized: "Rating"), DetailControl.rating)]
+        }
+    }
+
+    /// Whether the shown tracks are all loved, none, or a mix.
+    private var lovedState: SelectionState {
+        let flags = Set(fullTracks.map(\.isFavorite))
+        if flags == [true] { return .on }
+        if flags.isEmpty || flags == [false] { return .off }
+        return .mixed
+    }
+
+    /// The rating the shown tracks share (0 when unrated) or, when they differ, their
+    /// average rounded up. Unrated tracks count as 0.
+    private var ratingSummary: (value: Int, isMixed: Bool) {
+        let ratings = fullTracks.map { $0.rating ?? 0 }
+        guard let first = ratings.first else { return (0, false) }
+        if ratings.allSatisfy({ $0 == first }) { return (first, false) }
+        let average = Double(ratings.reduce(0, +)) / Double(ratings.count)
+        return (Int(average.rounded(.up)), true)
+    }
+
+    private func applyLoved(_ isLoved: Bool, toTrackId trackId: Int64) {
+        if let index = fullTracks.firstIndex(where: { $0.trackId == trackId }) {
+            fullTracks[index].isFavorite = isLoved
+        }
+        if fullTrack?.trackId == trackId {
+            fullTrack?.isFavorite = isLoved
+        }
+    }
+
+    private func applyRating(_ rating: Int?, toTrackId trackId: Int64) {
+        if let index = fullTracks.firstIndex(where: { $0.trackId == trackId }) {
+            fullTracks[index].rating = rating
+        }
+        if fullTrack?.trackId == trackId {
+            fullTrack?.rating = rating
+        }
+    }
+
+    private var canEditTags: Bool {
+        tracks.contains(where: LibraryManager.canEditTags)
+    }
+
+    /// With several tracks selected the cover is only shown when they share an album.
+    private func artworkTrack(fallback: FullTrack) -> FullTrack {
+        guard fullTracks.count > 1 else { return fallback }
+        guard Set(fullTracks.map(\.album)).count == 1 else {
+            var blank = fallback
+            blank.trackArtworkData = nil
+            blank.albumArtworkData = nil
+            return blank
+        }
+        return fallback
+    }
+
+    private var selectionSummary: some View {
+        VStack(spacing: 4) {
+            Text("\(fullTracks.count) Tracks")
+                .font(.title2)
+                .fontWeight(.semibold)
+            Text(HelperUtils.formattedShortDuration(fullTracks.reduce(0) { $0 + $1.duration }))
+                .font(.subheadline)
+                .foregroundColor(.secondary)
         }
     }
 
@@ -159,7 +299,7 @@ struct TrackDetailView: View {
                 }
                 .buttonStyle(.plain)
                 
-                Text("Track Info")
+                Text(tracks.count > 1 ? String(localized: "\(tracks.count) Tracks") : String(localized: "Track Info"))
                     .headerTitleStyle()
             }
 
@@ -230,6 +370,30 @@ struct TrackDetailView: View {
 
     // MARK: - Metadata Section Builder
 
+    /// A value of the Details list: plain text, or one of the editable controls.
+    @ViewBuilder
+    private func detailValue(_ item: (label: String, value: String)) -> some View {
+        switch item.value {
+        case DetailControl.loved:
+            let state = lovedState
+            TrackLovedButton(state: state) {
+                // Only a fully loved selection is unloved; off or mixed loves them all.
+                playlistManager.toggleFavorite(for: tracks, setTo: state != .on)
+            }
+        case DetailControl.rating:
+            let summary = ratingSummary
+            TrackRatingControl(rating: summary.value, isMixed: summary.isMixed) { newRating in
+                playlistManager.setRating(newRating, for: tracks)
+            }
+        default:
+            Text(item.value)
+                .font(.system(size: 13))
+                .foregroundColor(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+    }
+
     private func metadataSection(title: String, items: [(label: String, value: String)]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
@@ -244,11 +408,7 @@ struct TrackDetailView: View {
                             .foregroundColor(.secondary)
                             .frame(width: 120, alignment: .trailing)
 
-                        Text(item.value)
-                            .font(.system(size: 13))
-                            .foregroundColor(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                        detailValue(item)
                     }
                 }
             }
@@ -269,6 +429,17 @@ struct TrackDetailView: View {
         appendExtendedTrackInfo(fullTrack.extendedMetadata, to: &items)
         appendPlaybackTrackInfo(fullTrack, to: &items)
 
+        if canEditTags {
+            // These are editable in the Tags section above.
+            let editable: Set<String> = [
+                String(localized: "Album"), String(localized: "Album Artist"),
+                String(localized: "Track"), String(localized: "Disc"),
+                String(localized: "Genre"), String(localized: "Year"),
+                String(localized: "Composer"), String(localized: "Compilation")
+            ]
+            items.removeAll { editable.contains($0.label) }
+        }
+
         return items
     }
 
@@ -280,6 +451,8 @@ struct TrackDetailView: View {
         if let albumArtist = fullTrack.albumArtist, !albumArtist.isEmpty {
             items.append((String(localized: "Album Artist"), albumArtist))
         }
+
+        items.append(contentsOf: engagementItems)
 
         items.append((String(localized: "Duration"), HelperUtils.formattedShortDuration(fullTrack.duration)))
 
@@ -349,25 +522,25 @@ struct TrackDetailView: View {
             items.append((String(localized: "BPM"), "\(bpm)"))
         }
 
-        if let rating = fullTrack.rating, rating > 0 {
-            items.append((String(localized: "Rating"), String(repeating: "★", count: rating) + String(repeating: "☆", count: 5 - rating)))
+        if fullTrack.compilation {
+            items.append((String(localized: "Compilation"), String(localized: "Yes")))
+        }
+    }
+
+    /// Listening history, shown in its own panel. The library doesn't record skips, so
+    /// there is nothing to show for those.
+    private func statisticsItems(for fullTrack: FullTrack) -> [(label: String, value: String)] {
+        var items: [(label: String, value: String)] = []
+
+        if let lastPlayed = fullTrack.lastPlayedDate {
+            items.append((String(localized: "Last Played"), formatDate(lastPlayed)))
         }
 
         if fullTrack.playCount > 0 {
             items.append((String(localized: "Play Count"), "\(fullTrack.playCount)"))
         }
 
-        if let lastPlayed = fullTrack.lastPlayedDate {
-            items.append((String(localized: "Last Played"), formatDate(lastPlayed)))
-        }
-
-        if fullTrack.isFavorite {
-            items.append((String(localized: "Favorite"), String(localized: "Yes")))
-        }
-
-        if fullTrack.compilation {
-            items.append((String(localized: "Compilation"), String(localized: "Yes")))
-        }
+        return items
     }
 
     // MARK: - Helper Methods
@@ -408,6 +581,12 @@ struct TrackDetailView: View {
         
         return nil
     }
+}
+
+/// Values of the Details list that are drawn as controls instead of text.
+private enum DetailControl {
+    static let loved = "\u{1}loved"
+    static let rating = "\u{1}rating"
 }
 
 // MARK: - File Details Section View

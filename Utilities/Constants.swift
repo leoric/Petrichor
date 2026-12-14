@@ -13,6 +13,8 @@ enum Icons {
     
     // Playback Controls
     static let star = "star"
+    static let heart = "heart"
+    static let heartFill = "heart.fill"
     static let playFill = "play.fill"
     static let pauseFill = "pause.fill"
     static let playPauseFill = "playpause.fill"
@@ -90,6 +92,7 @@ enum Icons {
     static let miniPlayer = "pip.enter"
     static let immersive = "arrow.up.left.and.arrow.down.right.square"
     static let queueList = "list.bullet"
+    static let followPlayback = "scope"
 
     // Custom Icons (from project assets)
     static let customLossless = "custom.lossless"
@@ -309,6 +312,10 @@ extension Notification.Name {
     static let selectPlaylist = Notification.Name("SelectPlaylist")
     static let importPlaylists = Notification.Name("ImportPlaylists")
     static let exportPlaylists = Notification.Name("ExportPlaylists")
+    /// Cmd+I: opens the Track Info panel for the selected track (or the playing one), or closes it.
+    static let toggleTrackInfo = Notification.Name("ToggleTrackInfo")
+    /// Posted by the track table when its selection changes; `userInfo["tracks"]` is `[Track]`.
+    static let trackSelectionChanged = Notification.Name("TrackSelectionChanged")
     
     static let navigateToPlaylists = Notification.Name("navigateToPlaylists")
     static let navigateToInternetRadio = Notification.Name("navigateToInternetRadio")
@@ -373,7 +380,7 @@ extension Icons {
             if !playlist.isUserEditable {
                 switch playlist.name {
                 case DefaultPlaylists.favorites:
-                    return Icons.starFill
+                    return Icons.heartFill
                 case DefaultPlaylists.mostPlayed:
                     return Icons.chartUptrendFill
                 case DefaultPlaylists.recentlyPlayed:

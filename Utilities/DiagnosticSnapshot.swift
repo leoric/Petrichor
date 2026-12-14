@@ -85,6 +85,7 @@ enum DiagnosticSnapshot {
             "appearance": [
                 "showFoldersTab": defaults.boolOrNull("showFoldersTab"),
                 "showTrackTechnicalInfo": defaults.boolOrNull("showTrackTechnicalInfo"),
+                "playerRatingDisplay": defaults.stringOrNull("playerRatingDisplay"),
                 "miniPlayerAlwaysOnTop": defaults.boolOrNull("miniPlayerAlwaysOnTop"),
                 "colorMode": defaults.stringOrNull("colorMode"),
                 "useArtworkColors": defaults.boolOrNull("useArtworkColors"),

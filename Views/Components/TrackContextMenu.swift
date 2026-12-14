@@ -67,6 +67,10 @@ enum TrackContextMenu {
         
         items.append(.divider)
         
+        items.append(createShowInfoItem(for: tracks))
+        
+        items.append(.divider)
+        
         items.append(contentsOf: createBulkPlaylistItems(
             for: tracks,
             playlistManager: playlistManager,
@@ -167,6 +171,16 @@ enum TrackContextMenu {
         })
         
         return items
+    }
+    
+    private static func createShowInfoItem(for tracks: [Track]) -> ContextMenuItem {
+        .button(title: String(localized: "Show Info"), icon: Icons.infoCircle) {
+            NotificationCenter.default.post(
+                name: NSNotification.Name("ShowTrackInfo"),
+                object: nil,
+                userInfo: ["tracks": tracks]
+            )
+        }
     }
     
     private static func createShowInfoItem(for track: Track) -> ContextMenuItem {
@@ -317,7 +331,7 @@ enum TrackContextMenu {
         items.append(
             .button(
                 title: track.isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
-                icon: track.isFavorite ? Icons.starFill : Icons.star
+                icon: track.isFavorite ? Icons.heartFill : Icons.heart
             ) { playlistManager.toggleFavorite(for: track) }
         )
         
@@ -354,7 +368,7 @@ enum TrackContextMenu {
         
         let allFavorited = tracks.allSatisfy { $0.isFavorite }
         let title = allFavorited ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
-        items.append(.button(title: title, icon: allFavorited ? Icons.starFill : Icons.star) {
+        items.append(.button(title: title, icon: allFavorited ? Icons.heartFill : Icons.heart) {
             playlistManager.toggleFavorite(for: tracks, setTo: !allFavorited)
         })
         

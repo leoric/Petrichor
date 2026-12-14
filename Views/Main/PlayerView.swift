@@ -15,6 +15,20 @@ enum PlayerBarBackgroundStyle: String, CaseIterable {
     }
 }
 
+/// What the main player bar shows next to the playing track: a favorite ("loved") icon
+/// after the title, or a five-star rating column beside the artwork.
+enum PlayerRatingDisplay: String, CaseIterable {
+    case loved = "Loved"
+    case rating = "Rating"
+
+    var displayName: String {
+        switch self {
+        case .loved: return String(localized: "Loved")
+        case .rating: return String(localized: "Star rating")
+        }
+    }
+}
+
 /// Artwork-tinted backdrop for the main player bar. Kept separate (and Equatable) so
 /// it only re-renders when the colors or style actually change, not on the play/pause
 /// and progress-time updates that re-render the surrounding PlayerView body.
@@ -59,12 +73,17 @@ struct PlayerView: View {
 
     @AppStorage("showTrackTechnicalInfo")
     private var showTrackTechnicalInfo = true
+    @AppStorage("selectionFollowsPlayback")
+    private var selectionFollowsPlayback = false
 
     @AppStorage("tintPlaybackControls")
     private var tintPlaybackControls = true
 
     @AppStorage("playerBarBackgroundStyle")
     private var playerBarBackgroundStyle: PlayerBarBackgroundStyle = .fullWidth
+
+    @AppStorage("playerRatingDisplay")
+    private var playerRatingDisplay: PlayerRatingDisplay = .loved
 
     @State private var gradientColors: [Color] = []
     @State private var playButtonPressed = false
@@ -98,6 +117,7 @@ struct PlayerView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            .environment(\.lovedAccent, controlAccent)
         }
         .frame(maxWidth: .infinity)
         .onAppear {
@@ -121,10 +141,21 @@ struct PlayerView: View {
 
     private var leftSection: some View {
         HStack(spacing: 16) {
-            albumArtwork
+            HStack(spacing: 8) {
+                albumArtwork
+                if showsRatingStars, let track = playbackManager.currentTrack {
+                    PlayerRatingStarsView(trackID: track.id, rating: track.rating, accent: controlAccent) { newRating in
+                        // Resolved at click time: the equatable wrapper can keep an older
+                        // closure alive across track changes, so don't capture `track`.
+                        guard let current = playbackManager.currentTrack else { return }
+                        playlistManager.setRating(newRating, for: current)
+                    }
+                    .equatable()
+                }
+            }
             trackDetails
         }
-        .frame(width: 320, alignment: .leading)
+        .frame(width: 352, alignment: .leading)
     }
 
     /// Sized so the progress bar keeps its full width; narrower windows still compress
@@ -142,11 +173,12 @@ struct PlayerView: View {
         HStack(spacing: 12) {
             lyricsButton
             volumeControl
+            followPlaybackButton
             queueButton
             miniPlayerButton
             immersiveButton
         }
-        .frame(width: 320, alignment: .trailing)
+        .frame(width: 352, alignment: .trailing)
     }
 
     // MARK: - Left Section Components
@@ -191,7 +223,8 @@ struct PlayerView: View {
                 track: playbackManager.currentTrack,
                 contextMenuItems: currentTrackContextMenuItems,
                 playlistManager: playlistManager,
-                showTechnicalInfo: showTrackTechnicalInfo
+                showTechnicalInfo: showTrackTechnicalInfo,
+                showFavoriteButton: playerRatingDisplay == .loved
             )
             .equatable()
         }
@@ -382,6 +415,26 @@ struct PlayerView: View {
         }
     }
 
+    private var followPlaybackButton: some View {
+        Button(action: {
+            selectionFollowsPlayback.toggle()
+        }, label: {
+            Image(systemName: Icons.followPlayback)
+                .font(.system(size: 16))
+                .foregroundColor(selectionFollowsPlayback ? .white : .secondary)
+                .frame(width: 32, height: 32)
+                .background(
+                    Circle()
+                        .fill(selectionFollowsPlayback ? controlTint : Color.secondary.opacity(0.1))
+                )
+        })
+        .buttonStyle(PlainButtonStyle())
+        .hoverEffect(scale: 1.1)
+        .help(selectionFollowsPlayback
+              ? String(localized: "Selection Follows Playback: On")
+              : String(localized: "Selection Follows Playback: Off"))
+    }
+
     private var queueButton: some View {
         Button(action: {
             rightSidebarContent = rightSidebarContent == .queue ? .none : .queue
@@ -464,6 +517,11 @@ struct PlayerView: View {
     
     private var hasCurrentTrack: Bool {
         playbackManager.currentTrack != nil
+    }
+
+    /// Radio has no `currentTrack`, so the stars only ever appear for library tracks.
+    private var showsRatingStars: Bool {
+        playerRatingDisplay == .rating && hasCurrentTrack
     }
 
     /// `currentTrack` is nil for radio, so these key off "is anything loaded".
@@ -558,11 +616,13 @@ struct PlayerTrackDetailsView: View, Equatable {
     let contextMenuItems: [ContextMenuItem]
     let playlistManager: PlaylistManager
     let showTechnicalInfo: Bool
+    let showFavoriteButton: Bool
 
     static func == (lhs: PlayerTrackDetailsView, rhs: PlayerTrackDetailsView) -> Bool {
         lhs.track?.id == rhs.track?.id &&
         lhs.track?.isFavorite == rhs.track?.isFavorite &&
-        lhs.showTechnicalInfo == rhs.showTechnicalInfo
+        lhs.showTechnicalInfo == rhs.showTechnicalInfo &&
+        lhs.showFavoriteButton == rhs.showFavoriteButton
     }
 
     // When the format badges are hidden, the remaining three rows grow slightly
@@ -588,7 +648,7 @@ struct PlayerTrackDetailsView: View, Equatable {
                         TrackContextMenuContent(items: contextMenuItems)
                     }
 
-                if let track = track {
+                if showFavoriteButton, let track = track {
                     FavoriteButtonView(
                         trackId: track.id,
                         isFavorite: track.isFavorite
@@ -675,10 +735,26 @@ struct FormatBadge: View {
     }
 }
 
+/// Color of the loved heart inside the player bar: the progress bar's accent, so it stays
+/// legible on artwork-tinted backgrounds. Delivered through the environment so the
+/// equatable track-details view doesn't need to carry it.
+private struct LovedAccentKey: EnvironmentKey {
+    static let defaultValue: Color = .loved
+}
+
+extension EnvironmentValues {
+    var lovedAccent: Color {
+        get { self[LovedAccentKey.self] }
+        set { self[LovedAccentKey.self] = newValue }
+    }
+}
+
 struct FavoriteButtonView: View, Equatable {
     let trackId: UUID
     let isFavorite: Bool
     let onToggle: () -> Void
+
+    @Environment(\.lovedAccent) private var lovedAccent
 
     static func == (lhs: FavoriteButtonView, rhs: FavoriteButtonView) -> Bool {
         lhs.trackId == rhs.trackId &&
@@ -687,15 +763,68 @@ struct FavoriteButtonView: View, Equatable {
 
     var body: some View {
         Button(action: onToggle) {
-            Image(systemName: isFavorite ? Icons.starFill : Icons.star)
+            Image(systemName: isFavorite ? Icons.heartFill : Icons.heart)
                 .font(.system(size: 12))
-                .foregroundColor(isFavorite ? .yellow : .secondary)
+                .foregroundColor(isFavorite ? lovedAccent : .secondary)
                 .animation(.easeInOut(duration: 0.2), value: isFavorite)
         }
         .buttonStyle(.plain)
         .focusable(false)
         .hoverEffect(scale: 1.15)
         .help(isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"))
+    }
+}
+
+/// Vertical column of five clickable stars, the first at the bottom, matching the
+/// artwork's height. Click a star to set that rating; click the star matching the current
+/// rating to clear it. Unrated tracks show faint outlines.
+struct PlayerRatingStarsView: View, Equatable {
+    let trackID: UUID
+    let rating: Int?
+    /// Filled-star color; the player passes the progress bar's accent so the stars stay
+    /// legible on artwork-tinted backgrounds in both light and dark mode.
+    let accent: Color
+    let onSet: (Int?) -> Void
+
+    static func == (lhs: PlayerRatingStarsView, rhs: PlayerRatingStarsView) -> Bool {
+        lhs.trackID == rhs.trackID && lhs.rating == rhs.rating && lhs.accent == rhs.accent
+    }
+
+    @State private var hoveredStar: Int?
+
+    private var current: Int { rating ?? 0 }
+
+    /// Stars to draw as filled: the hover preview while pointing at one, else the rating.
+    private var displayed: Int { hoveredStar ?? current }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            // Top to bottom is 5...1, so the first star ends up at the bottom.
+            ForEach((1...5).reversed(), id: \.self) { star in
+                Button {
+                    onSet(star == current ? nil : star)
+                } label: {
+                    Image(systemName: star <= displayed ? Icons.starFill : Icons.star)
+                        .font(.system(size: 12))
+                        .foregroundColor(star <= displayed ? accent : .secondary.opacity(0.4))
+                        .frame(width: 14, height: 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .onHover { inside in
+                    if inside {
+                        hoveredStar = star
+                    } else if hoveredStar == star {
+                        hoveredStar = nil
+                    }
+                }
+                .help(star == current
+                      ? String(localized: "Clear rating")
+                      : String(localized: "\(star) of 5 stars"))
+            }
+        }
+        .frame(height: 76)
     }
 }
 

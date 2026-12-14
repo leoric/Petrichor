@@ -10,6 +10,12 @@ struct AppearanceTabView: View {
     @AppStorage("showTrackTechnicalInfo")
     private var showTrackTechnicalInfo = true
 
+    @AppStorage("playerRatingDisplay")
+    private var playerRatingDisplay: PlayerRatingDisplay = .loved
+
+    @AppStorage("playlistTwoLineRows")
+    private var playlistTwoLineRows = false
+
     @AppStorage("useArtworkColors")
     private var useArtworkColors = true
 
@@ -70,6 +76,16 @@ struct AppearanceTabView: View {
                     }
                 }
                 .help("Shows the playing track's codec, bitrate, sample rate, and channels in the player")
+
+                Picker("Show in player next to track", selection: $playerRatingDisplay) {
+                    ForEach(PlayerRatingDisplay.allCases, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .help("Choose between a favorite star after the title or a five-star rating beside the album art")
+
+                Toggle("Show two lines per row in playlists", isOn: $playlistTwoLineRows)
+                    .help("Playlists show the rating under the title, the album under the artist, and the year under the duration")
 
                 Toggle("Keep Mini Player on top of all other windows", isOn: $miniPlayerAlwaysOnTop)
                     .help("Floats the Mini Player window above windows from other apps")
