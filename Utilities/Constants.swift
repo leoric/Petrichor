@@ -13,6 +13,8 @@ enum Icons {
     
     // Playback Controls
     static let star = "star"
+    static let heart = "heart"
+    static let heartFill = "heart.fill"
     static let playFill = "play.fill"
     static let pauseFill = "pause.fill"
     static let playPauseFill = "playpause.fill"
@@ -370,7 +372,7 @@ extension Icons {
             if !playlist.isUserEditable {
                 switch playlist.name {
                 case DefaultPlaylists.favorites:
-                    return Icons.starFill
+                    return Icons.heartFill
                 case DefaultPlaylists.mostPlayed:
                     return Icons.chartUptrendFill
                 case DefaultPlaylists.recentlyPlayed:

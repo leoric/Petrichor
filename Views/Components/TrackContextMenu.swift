@@ -317,7 +317,7 @@ enum TrackContextMenu {
         items.append(
             .button(
                 title: track.isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
-                icon: track.isFavorite ? Icons.starFill : Icons.star
+                icon: track.isFavorite ? Icons.heartFill : Icons.heart
             ) { playlistManager.toggleFavorite(for: track) }
         )
         
@@ -354,7 +354,7 @@ enum TrackContextMenu {
         
         let allFavorited = tracks.allSatisfy { $0.isFavorite }
         let title = allFavorited ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
-        items.append(.button(title: title, icon: allFavorited ? Icons.starFill : Icons.star) {
+        items.append(.button(title: title, icon: allFavorited ? Icons.heartFill : Icons.heart) {
             playlistManager.toggleFavorite(for: tracks, setTo: !allFavorited)
         })
         

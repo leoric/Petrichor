@@ -98,6 +98,7 @@ struct PlayerView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            .environment(\.lovedAccent, controlAccent)
         }
         .frame(maxWidth: .infinity)
         .onAppear {
@@ -675,10 +676,26 @@ struct FormatBadge: View {
     }
 }
 
+/// Color of the loved heart inside the player bar: the progress bar's accent, so it stays
+/// legible on artwork-tinted backgrounds. Delivered through the environment so the
+/// equatable track-details view doesn't need to carry it.
+private struct LovedAccentKey: EnvironmentKey {
+    static let defaultValue: Color = .loved
+}
+
+extension EnvironmentValues {
+    var lovedAccent: Color {
+        get { self[LovedAccentKey.self] }
+        set { self[LovedAccentKey.self] = newValue }
+    }
+}
+
 struct FavoriteButtonView: View, Equatable {
     let trackId: UUID
     let isFavorite: Bool
     let onToggle: () -> Void
+
+    @Environment(\.lovedAccent) private var lovedAccent
 
     static func == (lhs: FavoriteButtonView, rhs: FavoriteButtonView) -> Bool {
         lhs.trackId == rhs.trackId &&
@@ -687,9 +704,9 @@ struct FavoriteButtonView: View, Equatable {
 
     var body: some View {
         Button(action: onToggle) {
-            Image(systemName: isFavorite ? Icons.starFill : Icons.star)
+            Image(systemName: isFavorite ? Icons.heartFill : Icons.heart)
                 .font(.system(size: 12))
-                .foregroundColor(isFavorite ? .yellow : .secondary)
+                .foregroundColor(isFavorite ? lovedAccent : .secondary)
                 .animation(.easeInOut(duration: 0.2), value: isFavorite)
         }
         .buttonStyle(.plain)

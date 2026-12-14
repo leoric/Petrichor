@@ -199,7 +199,7 @@ struct TrackTableView: View {
                 .defaultVisibility(.hidden)
                 
                 // Favorite
-                TableColumn("★", value: \.sortableIsFavorite) { track in
+                TableColumn("\u{2665}\u{FE0E}", value: \.sortableIsFavorite) { track in
                     FavoriteButtonCell(
                         track: track,
                         isFavorite: isFavorite(track)
@@ -884,9 +884,9 @@ private struct FavoriteButtonCell: View {
         Button(action: {
             playlistManager.toggleFavorite(for: track, currentState: isFavorite)
         }, label: {
-            Image(systemName: isFavorite ? Icons.starFill : Icons.star)
+            Image(systemName: isFavorite ? Icons.heartFill : Icons.heart)
                 .font(.system(size: 13))
-                .foregroundColor(isFavorite ? .yellow : .secondary)
+                .foregroundColor(isFavorite ? .loved : .secondary)
         })
         .buttonStyle(.plain)
     }

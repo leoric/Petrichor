@@ -412,14 +412,14 @@ private struct TrackListRow: View {
 
     // MARK: - Pieces
 
-    /// Always holds its slot so titles stay aligned. A favorited track shows its star
+    /// Always holds its slot so titles stay aligned. A favorited track shows its heart
     /// permanently, an unfavorited one only on hover, which keeps a mostly unfavorited list
     /// quiet while leaving the toggle one click away.
     private var favoriteButton: some View {
         Button(action: onToggleFavorite) {
-            Image(systemName: isFavorite ? Icons.starFill : Icons.star)
+            Image(systemName: isFavorite ? Icons.heartFill : Icons.heart)
                 .font(.system(size: 11))
-                .foregroundStyle(isFavorite ? Color.yellow : secondaryTextColor)
+                .foregroundStyle(isFavorite ? Color.loved : secondaryTextColor)
                 .opacity(isFavorite || isHovering ? 1 : 0)
         }
         .buttonStyle(.plain)
